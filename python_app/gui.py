@@ -1,12 +1,19 @@
-"""Графічний інтерфейс на tkinter: генерація, розв'язання, анімація, порівняння."""
+"""Графічний інтерфейс на tkinter: генерація, розв'язання, анімація, ручний режим, статистика."""
 import random
+import sys
+import time
 import tkinter as tk
 from tkinter import messagebox, ttk
 
+from charts import StatsWindow
 from maze_core import STEP_CARVE, STEP_PATH, STEP_VISIT, MazeCore, MazeError
 from renderers import RENDERERS
+from stats import run_series
 
-GRIDS = {"Прямокутна": "rect"}
+GRIDS = {"Прямокутна": "rect", "Гексагональна": "hex"}
+# клавіша -> номер напрямку (слота сусіда) для кожної сітки
+KEYS = {"rect": {"W": 0, "D": 1, "S": 2, "A": 3, "UP": 0, "RIGHT": 1, "DOWN": 2, "LEFT": 3},
+        "hex": {"E": 0, "D": 1, "C": 2, "Z": 3, "A": 4, "Q": 5, "RIGHT": 1, "LEFT": 4}}
 GENERATORS = {"Рекурсивний backtracker": "backtracker",
               "Алгоритм Прима": "prim",
               "Алгоритм Краскала": "kruskal"}
@@ -15,7 +22,8 @@ SOLVERS = {"BFS (пошук вширину)": "bfs",
            "Правило правої руки": "wallfollower"}
 
 COLORS = {"bg": "#20232a", "passage": "#e8e8e8", "visit": "#7fb5ff",
-          "path": "#ffd166", "start": "#2ecc71", "goal": "#e74c3c"}
+          "path": "#ffd166", "start": "#2ecc71", "goal": "#e74c3c",
+          "trail": "#c3a6ff", "player": "#8e44ad"}
 
 CANVAS_W, CANVAS_H = 720, 480
 FRAME_MS = 15
@@ -39,6 +47,11 @@ class MazeApp(tk.Tk):
         self._job = None
         self._steps, self._idx, self._apply, self._done = [], 0, None, None
         self._prev_path = None
+        self.paused = False
+
+        # стан ручного режиму (None - гравець не грає)
+        self.player = None
+        self.moves, self.optimal, self.started = 0, 0, None
 
         self._build_ui()
         self.protocol("WM_DELETE_WINDOW", self._on_close)
@@ -48,6 +61,8 @@ class MazeApp(tk.Tk):
         self.canvas = tk.Canvas(self, width=CANVAS_W, height=CANVAS_H,
                                 bg=COLORS["bg"], highlightthickness=0)
         self.canvas.grid(row=0, column=0, padx=8, pady=8, sticky="nsew")
+        self.canvas.bind("<KeyPress>", self._on_key)
+        self.canvas.bind("<Button-1>", self._on_click)
         self.columnconfigure(0, weight=1)   # полотно займає все вільне місце
         self.rowconfigure(0, weight=1)
         panel = ttk.Frame(self)
@@ -61,6 +76,7 @@ class MazeApp(tk.Tk):
         self.animate_var = tk.BooleanVar(value=True)
         self.speed_var = tk.IntVar(value=8)
         self.stats_var = tk.StringVar(value="Лабіринт ще не створено")
+        self.solve_var = tk.StringVar()
 
         box = ttk.LabelFrame(panel, text="Лабіринт")
         box.pack(fill="x", pady=4)
@@ -87,16 +103,29 @@ class MazeApp(tk.Tk):
         self._row(box, "Швидкість:", ttk.Scale(
             box, from_=1, to=60, variable=self.speed_var, length=200))
 
+        row = ttk.Frame(box)
+        row.pack(fill="x", padx=4, pady=2)
+        self.pause_btn = ttk.Button(row, text="Пауза", command=self.on_pause)
+        self.pause_btn.pack(side="left", expand=True, fill="x")
+        ttk.Button(row, text="Крок", command=self.on_step).pack(side="left", expand=True, fill="x")
+
         ttk.Button(panel, text="Згенерувати", command=self.on_generate).pack(fill="x", pady=2)
         self.solve_btn = ttk.Button(panel, text="Знайти шлях", command=self.on_solve)
         self.solve_btn.pack(fill="x", pady=2)
-        ttk.Button(panel, text="Порівняти алгоритми", command=self.on_compare).pack(fill="x", pady=2)
+        ttk.Button(panel, text="Пройти самому", command=self.on_play).pack(fill="x", pady=2)
+        row = ttk.Frame(panel)
+        row.pack(fill="x", pady=2)
+        self.series_var = tk.StringVar(value="30")
+        ttk.Label(row, text="Лабіринтів у серії:").pack(side="left")
+        ttk.Spinbox(row, from_=1, to=200, textvariable=self.series_var, width=5).pack(side="right")
+        ttk.Button(panel, text="Статистика (графіки)", command=self.on_compare).pack(fill="x", pady=2)
         ttk.Button(panel, text="Зупинити анімацію", command=self._stop_anim).pack(fill="x", pady=2)
 
-        box = ttk.LabelFrame(panel, text="Статистика")
-        box.pack(fill="both", expand=True, pady=4)
-        ttk.Label(box, textvariable=self.stats_var, justify="left",
-                  wraplength=230).pack(anchor="nw", padx=4, pady=4)
+        box = ttk.LabelFrame(self, text="Статистика")
+        box.grid(row=1, column=0, columnspan=2, sticky="ew", padx=8, pady=(0, 8))
+        for var in (self.stats_var, self.solve_var):   # генерація | пошук шляху
+            ttk.Label(box, textvariable=var, justify="left", width=45,
+                      wraplength=360).pack(side="left", anchor="nw", padx=8, pady=4)
 
     @staticmethod
     def _row(parent, label, widget):
@@ -124,6 +153,7 @@ class MazeApp(tk.Tk):
 
     def on_generate(self):
         self._stop_anim()
+        self.player = None
         try:
             w, h, seed = self._read_params()
             grid, algo = GRIDS[self.grid_var.get()], GENERATORS[self.gen_var.get()]
@@ -148,6 +178,7 @@ class MazeApp(tk.Tk):
             messagebox.showinfo("Лабіринт", "Спершу згенеруйте лабіринт і дочекайтесь кінця анімації.")
             return
         self._stop_anim()
+        self.player = None
         self._reset_colors()
         algo = SOLVERS[self.solver_var.get()]
         n = self.core.cell_count()
@@ -161,40 +192,96 @@ class MazeApp(tk.Tk):
 
     def on_compare(self):
         if not self.cur:
-            messagebox.showinfo("Порівняння", "Спершу згенеруйте лабіринт.")
+            messagebox.showinfo("Статистика", "Спершу згенеруйте лабіринт.")
+            return
+        try:
+            count = int(self.series_var.get())
+            if not 1 <= count <= 200:
+                raise ValueError
+        except ValueError:
+            messagebox.showerror("Помилка", "Кількість лабіринтів: ціле число 1-200")
             return
         self._stop_anim()
+        c = self.cur
+        gen_names = {v: k for k, v in GENERATORS.items()}
+        solver_names = {v: k for k, v in SOLVERS.items()}
+        self.config(cursor="watch")
+        self.update_idletasks()
         try:
-            text = self._compare_text()
+            gen_avg, solve_avg = run_series(c["grid"], c["w"], c["h"], list(gen_names),
+                                            list(solver_names), c["seed"], count)
         except MazeError as e:
             messagebox.showerror("Помилка", str(e))
             return
-        win = tk.Toplevel(self)
-        win.title("Порівняння алгоритмів")
-        t = tk.Text(win, width=78, height=18, font=("Courier New", 10))
-        t.insert("1.0", text)
-        t.configure(state="disabled")
-        t.pack(padx=8, pady=8)
+        finally:
+            self.config(cursor="")
+        grid_name = {v: k for k, v in GRIDS.items()}[c["grid"]]
+        subtitle = (f"{grid_name} сітка {c['w']}×{c['h']}, середнє по {count} лабіринтах "
+                    f"(seed від {c['seed']})")
+        StatsWindow(self, subtitle, gen_avg, solve_avg, gen_names, solver_names)
 
-    def _compare_text(self):
-        c = self.cur
-        tmp = MazeCore()     # окремий екземпляр, щоб не чіпати поточний лабіринт
-        lines = [f"Сітка {c['grid']}, {c['w']}x{c['h']}, seed {c['seed']}", "",
-                 "ГЕНЕРАТОРИ (однаковий розмір і seed)",
-                 f"{'Алгоритм':<26}{'Тупиків':>9}{'Розгал.':>9}{'Час, мс':>10}"]
-        for name, algo in GENERATORS.items():
-            tmp.generate(c["grid"], c["w"], c["h"], algo, c["seed"])
-            s = tmp.stats()
-            lines.append(f"{name:<26}{s['dead_ends']:>9}{s['branch_points']:>9}{s['gen_ms']:>10.3f}")
-        tmp.generate(c["grid"], c["w"], c["h"], c["gen"], c["seed"])
-        n = tmp.cell_count()
-        lines += ["", f"РОЗВ'ЯЗУВАЧІ (лабіринт: {c['gen']}, старт 0 -> фініш {n - 1})",
-                  f"{'Алгоритм':<26}{'Шлях':>9}{'Відвід.':>9}{'Час, мс':>10}"]
-        for name, algo in SOLVERS.items():
-            tmp.solve(algo, 0, n - 1)
-            s = tmp.stats()
-            lines.append(f"{name:<26}{s['path_length']:>9}{s['visited']:>9}{s['solve_ms']:>10.3f}")
-        return "\n".join(lines)
+    # ------------------------------------------------------- ручний режим
+    def on_play(self):
+        if not self.maze_ready:
+            messagebox.showinfo("Лабіринт", "Спершу згенеруйте лабіринт і дочекайтесь кінця анімації.")
+            return
+        self._stop_anim()
+        self._reset_colors()
+        self.core.solve("bfs", 0, self.core.cell_count() - 1)
+        self.optimal = len(self.core.path()) - 1
+        self.player, self.moves, self.started = 0, 0, None
+        self.canvas.itemconfig(self.cell_items[0], fill=COLORS["player"])
+        self.canvas.focus_set()
+        hint = ("стрілки або WASD" if self.cur["grid"] == "rect"
+                else "Q, E, A, D, Z, C (шість напрямків)")
+        self.solve_text = f"\n\nВаш хід: {hint} або клік по сусідній клітинці"
+        self._update_stats()
+
+    def _on_key(self, event):
+        if self.player is None:
+            return
+        key = event.keysym.upper()
+        # у Windows keycode літери не залежить від розкладки (працює і на українській)
+        if sys.platform.startswith("win") and 65 <= event.keycode <= 90:
+            key = chr(event.keycode)
+        slot = KEYS[self.cur["grid"]].get(key)
+        if slot is not None:
+            self._move(self.core.neighbors(self.player)[slot])
+
+    def _on_click(self, event):
+        if self.player is None:
+            return
+        self.canvas.focus_set()
+        hit = set(self.canvas.find_overlapping(event.x, event.y, event.x, event.y))
+        for n in self.core.neighbors(self.player):
+            if n >= 0 and self.cell_items[n] in hit:
+                self._move(n)
+                return
+
+    def _move(self, target):
+        a = self.player
+        if target < 0 or (min(a, target), max(a, target)) not in self.link_items:
+            return                       # там стіна
+        if self.started is None:
+            self.started = time.perf_counter()
+        self.moves += 1
+        self._paint(a, COLORS["trail"])
+        if a == 0:
+            self.canvas.itemconfig(self.cell_items[0], fill=COLORS["start"])
+        self._paint_link(a, target, COLORS["trail"])
+        self.player = target
+        self.canvas.itemconfig(self.cell_items[target], fill=COLORS["player"])
+        self.solve_text = f"\n\nКроків: {self.moves}"
+        self._update_stats()
+        if target == self.core.cell_count() - 1:
+            self.player = None
+            seconds = time.perf_counter() - self.started
+            result = (f"Кроків: {self.moves}\nНайкоротший шлях: {self.optimal}\n"
+                      f"Ефективність: {100 * self.optimal / self.moves:.0f}%\n"
+                      f"Час: {seconds:.1f} с")
+            self.solve_text = "\n\n" + result
+            self._update_stats()
+            messagebox.showinfo("Лабіринт пройдено!", result)
 
     # ----------------------------------------------------- малювання кроків
     def _build_canvas(self, grid, w, h):
@@ -271,7 +358,8 @@ class MazeApp(tk.Tk):
         self.canvas.itemconfig(self.cell_items[n - 1], fill=COLORS["goal"])
 
     def _update_stats(self):
-        self.stats_var.set(self.gen_text + self.solve_text)
+        self.stats_var.set(self.gen_text)
+        self.solve_var.set(self.solve_text.strip())
 
     # ----------------------------------------------------------- анімація
     def _play(self, steps, apply_fn, done_fn):
@@ -284,21 +372,46 @@ class MazeApp(tk.Tk):
             return
         self._tick()
 
+    def on_pause(self):
+        if self._job is not None:          # анімація йде - зупиняємо
+            self.after_cancel(self._job)
+            self._job, self.paused = None, True
+            self.pause_btn.config(text="Продовжити")
+        elif self.paused:
+            self._resume()
+            self._tick()
+
+    def on_step(self):
+        if self._job is not None:
+            self.on_pause()
+        if self.paused:
+            self._advance(1)
+
+    def _resume(self):
+        self.paused = False
+        self.pause_btn.config(text="Пауза")
+
     def _tick(self):
-        end = min(self._idx + int(self.speed_var.get()), len(self._steps))
+        self._advance(int(self.speed_var.get()))
+        if self._idx < len(self._steps):
+            self._job = self.after(FRAME_MS, self._tick)
+
+    def _advance(self, count):
+        end = min(self._idx + count, len(self._steps))
         for s in self._steps[self._idx:end]:
             self._apply(s)
         self._idx = end
         if end >= len(self._steps):
             self._job = None
+            self._resume()
             self._done()
-        else:
-            self._job = self.after(FRAME_MS, self._tick)
 
     def _stop_anim(self):
-        if self._job is not None:
-            self.after_cancel(self._job)
+        if self._job is not None or self.paused:
+            if self._job is not None:
+                self.after_cancel(self._job)
             self._job = None
+            self._resume()
             # перервана генерація залишає неповний лабіринт, перервану розв'язку
             # можна просто перезапустити
             if self._apply == self._gen_step:

@@ -35,7 +35,7 @@ cd Course-work
 2. Зібрати C++ ядро:
 ```
 cd cpp_core
-g++ -shared -static -o maze.dll bridge.cpp
+g++ -std=c++17 -shared -static -o maze.dll bridge.cpp
 cd ..
 ```
 3. Запустити Python-частину:

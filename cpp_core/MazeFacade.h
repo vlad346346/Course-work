@@ -9,7 +9,7 @@ class MazeFacade {
 public:
     void generate(const std::string& gridType, int w, int h,
                   const std::string& algo, unsigned seed) {
-        auto newGrid = MazeFactory::createGrid(gridType, w, h);
+        auto newGrid = MazeFactory::gridCreator(gridType)->create(w, h);
         auto gen = MazeFactory::createGenerator(algo);
         genSteps.clear(); solveSteps.clear();
         result = SolveResult();

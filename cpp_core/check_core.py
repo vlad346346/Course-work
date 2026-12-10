@@ -33,9 +33,9 @@ def check(cond, text):
     failed = failed or not cond
 
 
-for gen in ("backtracker", "prim", "kruskal"):
-    print("Generator:", gen)
-    check(L.maze_generate(h, b"rect", W, H, gen.encode(), 7) == 0, "generate returned 0")
+for grid, gen in [(g, a) for g in (b"rect", b"hex") for a in ("backtracker", "prim", "kruskal")]:
+    print("Grid:", grid.decode(), "Generator:", gen)
+    check(L.maze_generate(h, grid, W, H, gen.encode(), 7) == 0, "generate returned 0")
     ne = L.maze_edge_count(h)
     check(ne == n - 1, "edges = %d (expected %d)" % (ne, n - 1))
     buf = (C.c_int * (2 * ne))()
@@ -67,7 +67,7 @@ for gen in ("backtracker", "prim", "kruskal"):
     check(len(set(lengths)) == 1, "all solvers found the same path length")
 
 print("Error handling:")
-check(L.maze_generate(h, b"hex", 5, 5, b"prim", 1) == -1, "unknown grid -> -1 (" +
+check(L.maze_generate(h, b"circle", 5, 5, b"prim", 1) == -1, "unknown grid -> -1 (" +
       L.maze_last_error(h).decode() + ")")
 check(L.maze_solve(h, b"bfs", 0, 99999) == -1, "bad goal -> -1 (" +
       L.maze_last_error(h).decode() + ")")

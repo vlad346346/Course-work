@@ -2,16 +2,16 @@
 #include <memory>
 #include <string>
 #include <stdexcept>
-#include "RectGrid.h"
+#include "GridCreator.h"
 #include "Generators.h"
 #include "Solvers.h"
 
-// Factory Method: створює об'єкти за назвою, решта програми не знає конкретних класів
+// Вибір об'єктів за назвою, яка приходить із Python
 class MazeFactory {
 public:
-    static std::unique_ptr<Grid> createGrid(const std::string& type, int w, int h) {
-        if (type == "rect") return std::make_unique<RectGrid>(w, h);
-        // сюди додається друга сітка: if (type == "hex") return std::make_unique<HexGrid>(w, h);
+    static std::unique_ptr<GridCreator> gridCreator(const std::string& type) {
+        if (type == "rect") return std::make_unique<RectGridCreator>();
+        if (type == "hex")  return std::make_unique<HexGridCreator>();
         throw std::invalid_argument("Unknown grid type: " + type);
     }
     static std::unique_ptr<GeneratorAlgorithm> createGenerator(const std::string& name) {

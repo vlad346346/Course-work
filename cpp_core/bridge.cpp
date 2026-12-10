@@ -38,6 +38,14 @@ EXPORT const char* maze_last_error(void* h) { return F(h)->lastError.c_str(); }
 
 EXPORT int maze_cell_count(void* h) { return F(h)->grid ? F(h)->grid->cellCount() : 0; }
 
+// Сусіди клітинки за напрямками (-1 = межа); повертає кількість напрямків
+EXPORT int maze_get_neighbors(void* h, int cell, int* out) {
+    if (!F(h)->grid || cell < 0 || cell >= F(h)->grid->cellCount()) return 0;
+    const auto& n = F(h)->grid->neighbors(cell);
+    for (size_t i = 0; i < n.size(); ++i) out[i] = n[i];
+    return static_cast<int>(n.size());
+}
+
 // Ребра лабіринту: пари (a, b), a < b
 EXPORT int maze_edge_count(void* h) {
     if (!F(h)->grid) return 0;

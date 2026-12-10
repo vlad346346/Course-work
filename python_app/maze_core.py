@@ -55,6 +55,8 @@ def _load():
     for name in ("maze_get_edges", "maze_get_gen_steps",
                  "maze_get_solve_steps", "maze_get_path"):
         getattr(lib, name).argtypes = [vp, pi]
+    lib.maze_get_neighbors.argtypes = [vp, ci, pi]
+    lib.maze_get_neighbors.restype = ci
     lib.maze_get_stats.argtypes = [vp, C.POINTER(C.c_double)]
     _lib = lib
     return lib
@@ -93,6 +95,11 @@ class MazeCore:
         buf = (C.c_int * count)()
         getter(self._h, buf)
         return list(buf)
+
+    def neighbors(self, cell):
+        buf = (C.c_int * 6)()
+        n = self._lib.maze_get_neighbors(self._h, cell, buf)
+        return list(buf[:n])
 
     def edges(self):
         flat = self._read_ints(2 * self._lib.maze_edge_count(self._h),

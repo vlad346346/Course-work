@@ -8,7 +8,7 @@ classDiagram
         +width int
         +height int
         +neighbors(cell) list
-        +linkCells(a, b)
+        +link(a, b)
         +isLinked(a, b) bool
         +cellCount() int
     }
@@ -41,30 +41,41 @@ classDiagram
 
     class StepObserver {
         <<interface>>
-        +onStep(cell, type)
+        +onStep(step)
     }
     class MazeFactory {
-        +createGrid(type, w, h) Grid
+        +gridCreator(type) GridCreator
         +createGenerator(name) GeneratorAlgorithm
         +createSolver(name) SolverAlgorithm
     }
     class MazeFacade {
         +generate(...)
         +solve(...)
-        +getStats()
-    }
+            }
     class Statistics {
         +deadEnds int
         +branchPoints int
         +pathLength int
         +visitedCells int
-        +timeMs double
+        +genTimeMs double
+        +solveTimeMs double
     }
 
     GeneratorAlgorithm ..> Grid
     SolverAlgorithm ..> Grid
-    SolverAlgorithm o-- StepObserver
-    MazeFactory ..> Grid
+    SolverAlgorithm ..> StepObserver
+    GeneratorAlgorithm ..> StepObserver
+    class GridCreator {
+        <<abstract>>
+        +create(w, h) Grid
+        #makeGrid(w, h) Grid
+    }
+    class RectGridCreator
+    class HexGridCreator
+    GridCreator <|-- RectGridCreator
+    GridCreator <|-- HexGridCreator
+    GridCreator ..> Grid
+    MazeFactory ..> GridCreator
     MazeFacade --> MazeFactory
     MazeFacade --> Statistics
 ```

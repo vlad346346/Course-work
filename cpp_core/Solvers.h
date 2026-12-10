@@ -40,17 +40,16 @@ public:
         std::queue<int> q;
         q.push(start);
         seen[start] = true;
-        notify(obs, StepType::Visit, start, -1);
-        r.visited = 1;
         while (!q.empty()) {
             int c = q.front(); q.pop();
+            // відвіданою вважаємо клітинку, яку взяли з черги (так само, як в A*)
+            ++r.visited;
+            notify(obs, StepType::Visit, c, parent[c]);
             if (c == goal) { r.found = true; break; }
             for (int n : g.links(c)) {
                 if (seen[n]) continue;
                 seen[n] = true;
                 parent[n] = c;
-                ++r.visited;
-                notify(obs, StepType::Visit, n, c);
                 q.push(n);
             }
         }
@@ -118,7 +117,7 @@ public:
             int moved = -1;
             // спочатку праворуч, потім прямо, потім ліворуч, нарешті назад
             for (int i = 0; i < deg && moved < 0; ++i) {
-                int s = ((heading + 1 - i) % deg + deg) % deg;
+                int s = ((heading + deg / 2 - 1 - i) % deg + deg) % deg;
                 int nb = slots[s];
                 if (nb >= 0 && g.isLinked(cur, nb)) { moved = s; }
             }
